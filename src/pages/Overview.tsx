@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Badge, Button, Card, Col, Row, Table, Typography } from 'antd'
 import { credits, taka } from '../api'
@@ -17,7 +18,7 @@ type AuditRow = { id: string; created_at: string; actor_email: string; action: s
 export default function Overview() {
   const { can } = useAdmin()
   const { data: o, error, reload } = useLoad<O>('/overview')
-  const now = new Date()
+  const [now] = useState(() => new Date()) // when the page opened, so that redrawing it doesn't ask again
   const from = new Date(now.getTime() - 7 * 86400e3).toISOString().replace(/\.\d+Z$/, 'Z')
   const to = new Date(now.getTime() + 60e3).toISOString().replace(/\.\d+Z$/, 'Z')
   const audit = useLoad<{ items: AuditRow[] }>(can('audit:read') ? '/audit' + qs({ from, to, limit: 8 }) : null)
@@ -27,7 +28,7 @@ export default function Overview() {
   const errRate = o.generations_24h ? (o.failed_24h / o.generations_24h) * 100 : 0
   return (
     <>
-      <PageHead title="Overview" sub={`Last 30 days unless noted. Updated ${when(new Date().toISOString())}.`}
+      <PageHead title="Overview" sub={`Last 30 days unless noted. Updated ${when(now.toISOString())}.`}
         extra={(o.pending_approvals > 0 || o.failed_approvals > 0) && (
           <Link to="/approvals">
             <Badge count={o.pending_approvals + o.failed_approvals} size="small">

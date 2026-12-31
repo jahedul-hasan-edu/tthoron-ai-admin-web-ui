@@ -1,12 +1,20 @@
 import { useState } from 'react'
 import { Button, Checkbox, Col, Form, Input, Row, Space, Tag, Typography } from 'antd'
-import { CheckCircleOutlined, EyeOutlined, KeyOutlined, PlusOutlined, StopOutlined, TeamOutlined } from '@ant-design/icons'
+import { CheckCircleOutlined, EyeOutlined, MailOutlined, PlusOutlined, StopOutlined, TeamOutlined } from '@ant-design/icons'
 import { apost, when, type Mutation } from '../api'
 import { DataTable, type DCol } from '../DataTable'
-import { FormModal, Mono, PageHead, Status, ViewModal, useAdmin, useReload, useReport } from '../ui'
+import { FormModal, Mono, PageHead, Status, ViewModal, useAdmin, useInviteReport, useReload, useReport } from '../ui'
 import { opts } from './Users'
 
-type Adm = { id: string; email: string; display_name: string; roles: string[]; status: string; totp_enrolled: boolean; last_login_at: string | null; created_at: string; active_sessions: number }
+type Adm = { id: string; email: string; display_name: string; roles: string[]; status: string; sign_in: keyof typeof signIn; last_login_at: string | null; created_at: string; active_sessions: number }
+
+const signIn = {
+  ready: { label: 'ready', color: 'green' },
+  no_password: { label: 'no password yet', color: 'orange' }, // from before passwords: "Forgot password?" sets one
+  invited: { label: 'invited', color: 'blue' },
+  invitation_expired: { label: 'invitation expired', color: 'red' },
+}
+const SignIn = ({ a }: { a: Adm }) => <Tag color={signIn[a.sign_in].color}>{signIn[a.sign_in].label}</Tag>
 
 const roleHelp: Record<string, string> = {
   support: 'Users, sessions, small credit adjustments, payments (read)',
@@ -26,8 +34,9 @@ const roleRule = [{ required: true, type: 'array' as const, min: 1, message: 'Pi
 export default function Admins() {
   const { me } = useAdmin()
   const [reload, bump] = useReload()
-  const [dlg, setDlg] = useState<{ k: 'new' } | { k: 'view' | 'roles' | 'disable' | 'enable' | 'reset'; a: Adm } | null>(null)
+  const [dlg, setDlg] = useState<{ k: 'new' } | { k: 'view' | 'roles' | 'disable' | 'enable' | 'invite'; a: Adm } | null>(null)
   const report = useReport()
+  const invited = useInviteReport()
   const close = () => setDlg(null)
   const run = async (path: string, data: object, reason: string, done: string) => {
     report(await apost<Mutation>(path, { reason, data }), done)
@@ -38,21 +47,21 @@ export default function Admins() {
       render: (a) => <div><b>{a.display_name || a.email}</b>{a.id === me.id && <Typography.Text type="secondary"> (you)</Typography.Text>}<div><Typography.Text type="secondary" style={{ fontSize: 12 }}>{a.email}</Typography.Text></div></div> },
     { key: 'roles', title: 'Roles', kind: 'text', sort: false, render: (a) => <Space size={4} wrap>{a.roles.map((r) => <Tag key={r}>{r}</Tag>)}</Space> },
     { key: 'status', title: 'Status', kind: 'enum', options: opts(['active', 'disabled']), render: (a) => <Status s={a.status} /> },
-    { key: 'totp_enrolled', title: 'Authenticator', kind: 'bool', render: (a) => (a.totp_enrolled ? <Tag color="green">set up</Tag> : <Tag color="orange">not set up</Tag>) },
+    { key: 'sign_in', title: 'Sign-in', kind: 'enum', options: Object.entries(signIn).map(([value, { label }]) => ({ value, label })), render: (a) => <SignIn a={a} /> },
     { key: 'last_login_at', title: 'Last sign-in', kind: 'time', nullable: true, render: (a) => <>{when(a.last_login_at)}{a.active_sessions > 0 && <Tag color="green" style={{ marginInlineStart: 6 }}>online</Tag>}</> },
     { key: 'created_at', title: 'Added', kind: 'time', render: (a) => when(a.created_at) },
   ]
   return (
     <>
-      <PageHead title="Admins" sub="New admins and role changes need a second admin's approval. Everyone signs in with an email code and an authenticator app. Admins are disabled, not deleted, so the audit log keeps who did what." />
+      <PageHead title="Admins" sub="New admins and role changes need a second admin's approval. Everyone signs in with a password and an authenticator app, which a new admin sets up from an emailed invitation. Admins are disabled, not deleted, so the audit log keeps who did what." />
       <DataTable<Adm> path="/admins" columns={cols} reload={reload} searchPlaceholder="Email or name" onRow={(a) => setDlg({ k: 'view', a })}
-        toolbar={<Button type="primary" icon={<PlusOutlined />} onClick={() => setDlg({ k: 'new' })}>Add admin</Button>}
+        toolbar={<Button type="primary" icon={<PlusOutlined />} onClick={() => setDlg({ k: 'new' })}>Invite admin</Button>}
         actions={(a) => {
           const self = a.id === me.id
           return [
             { key: 'view', label: 'View', icon: <EyeOutlined />, onClick: () => setDlg({ k: 'view', a }) },
             { key: 'roles', label: 'Edit roles…', icon: <TeamOutlined />, hidden: self, onClick: () => setDlg({ k: 'roles', a }) },
-            { key: 'reset', label: 'Reset authenticator', icon: <KeyOutlined />, hidden: self, onClick: () => setDlg({ k: 'reset', a }) },
+            { key: 'invite', label: 'Invite again…', icon: <MailOutlined />, hidden: self || a.status !== 'active', onClick: () => setDlg({ k: 'invite', a }) },
             a.status === 'active'
               ? { key: 'disable', label: 'Disable', icon: <StopOutlined />, danger: true, hidden: self, onClick: () => setDlg({ k: 'disable', a }) }
               : { key: 'enable', label: 'Enable', icon: <CheckCircleOutlined />, hidden: self, onClick: () => setDlg({ k: 'enable', a }) },
@@ -66,13 +75,13 @@ export default function Admins() {
             { label: 'ID', value: <Mono>{dlg.a.id}</Mono> },
             { label: 'Roles', value: <Space size={4} wrap>{dlg.a.roles.map((r) => <Tag key={r}>{r}</Tag>)}</Space> },
             { label: 'Status', value: <Status s={dlg.a.status} /> },
-            { label: 'Authenticator', value: dlg.a.totp_enrolled ? 'set up' : 'not set up' },
+            { label: 'Sign-in', value: <SignIn a={dlg.a} /> },
             { label: 'Last sign-in', value: <>{when(dlg.a.last_login_at)}{dlg.a.active_sessions > 0 && ` · ${dlg.a.active_sessions} active session(s)`}</> },
             { label: 'Added', value: when(dlg.a.created_at) },
           ]} />
       )}
       {dlg?.k === 'new' && (
-        <FormModal<{ email: string; display_name: string; roles: string[] }> title="Add an admin" dual width={600} onClose={close} initialValues={{ roles: ['support'] }}
+        <FormModal<{ email: string; display_name: string; roles: string[] }> title="Invite an admin" note="They get an email to set up their sign-in once a second admin approves." dual width={600} onClose={close} initialValues={{ roles: ['support'] }}
           onSubmit={(v, r) => run('/admins', { email: v.email.trim(), display_name: v.display_name ?? '', roles: v.roles }, r, 'Admin created')}>
           <Row gutter={12}>
             <Col xs={24} sm={12}><Form.Item name="email" label="Email" rules={[{ required: true, type: 'email' }]}><Input autoFocus /></Form.Item></Col>
@@ -94,9 +103,15 @@ export default function Admins() {
       {dlg?.k === 'enable' && (
         <FormModal title={'Enable ' + dlg.a.email} confirm="Enable" onClose={close} onSubmit={(_, r) => run(`/admins/${dlg.a.id}/enable`, {}, r, 'Admin enabled')} />
       )}
-      {dlg?.k === 'reset' && (
-        <FormModal title={'Reset authenticator for ' + dlg.a.email} confirm="Reset" note="Ends their sessions. Their next sign-in sets up a new authenticator."
-          onClose={close} onSubmit={(_, r) => run(`/admins/${dlg.a.id}/reset-totp`, {}, r, 'Authenticator reset')} />
+      {dlg?.k === 'invite' && (
+        <FormModal title={`Invite ${dlg.a.email} again`} confirm="Send invitation" danger={dlg.a.sign_in === 'ready'}
+          note={dlg.a.sign_in === 'ready' || dlg.a.sign_in === 'no_password'
+            ? 'For a lost authenticator. Signs them out and removes their password and authenticator; they have 7 days to set up both again.'
+            : 'They have 7 more days to set up their sign-in.'}
+          onClose={close} onSubmit={async (_, r) => {
+            invited(await apost<Mutation>(`/admins/${dlg.a.id}/invite`, { reason: r }), dlg.a.email)
+            bump()
+          }} />
       )}
     </>
   )

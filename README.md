@@ -16,10 +16,10 @@ Optional in local. `admin-ui/.env` (gitignored) holds one variable, `APP_CONFIG`
 Copy-Item .env.example .env
 ```
 
-- `api_proxy_target`: where the dev server sends admin API calls (default `http://localhost:9090`).
+- `api_proxy_target`: where the dev server sends admin API calls (default `http://localhost:1000`).
 - `api_url`: admin API address for a production build. The Docker build takes the `VITE_ADMIN_API_URL` build arg instead.
 
-Add the console's address to the backend's `admin.console_origins`.
+Add the console's address to the backend's `admin.console_origins`; the first one is also the link in invitations.
 
 ## Run
 
@@ -27,5 +27,6 @@ Add the console's address to the backend's `admin.console_origins`.
 npm run dev
 ```
 
-Opens on `http://localhost:1002`. Sign in with your admin email, then your authenticator app.
+Opens on `http://localhost:1002`. Sign in with your password and authenticator app. The first time, open
+`http://localhost:1002/setup` to connect the authenticator and choose a password.
 Production build: `npm run build` (output in `dist/`).

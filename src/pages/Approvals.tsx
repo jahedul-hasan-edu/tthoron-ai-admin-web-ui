@@ -4,7 +4,7 @@ import { CheckOutlined, CloseOutlined, EyeOutlined, RedoOutlined } from '@ant-de
 import { credits, taka } from '../api'
 import { apost, when, type Mutation } from '../api'
 import { DataTable, type DCol } from '../DataTable'
-import { FormModal, Json, PageHead, Status, ViewModal, useAdmin, useReload, useReport } from '../ui'
+import { FormModal, Json, PageHead, Status, ViewModal, useAdmin, useInviteReport, useReload, useReport } from '../ui'
 import { opts } from './Users'
 
 type A = {
@@ -43,6 +43,7 @@ export default function Approvals() {
   const [reload, bump] = useReload()
   const [dlg, setDlg] = useState<null | { k: 'view'; a: A } | { k: Verb; a: A }>(null)
   const report = useReport()
+  const invited = useInviteReport()
   const close = () => setDlg(null)
   const decidable = (a: A, v: Verb) => can('approvals:decide') && a.requested_by !== me.id && (v === 'retry' ? a.status === 'failed' : a.status === 'pending')
   const cols: DCol<A>[] = [
@@ -94,7 +95,8 @@ export default function Approvals() {
           note={summary(dlg.a) || undefined} onClose={close}
           onSubmit={async (v) => {
             const m = await apost<Mutation>(`/approvals/${dlg.a.id}/${dlg.k}`, { note: v.note ?? '' })
-            report(m, dlg.k === 'reject' ? 'Rejected' : 'Approved and applied')
+            if (dlg.a.action === 'admins.create' && m.status === 'executed') invited(m, String(dlg.a.payload.email))
+            else report(m, dlg.k === 'reject' ? 'Rejected' : 'Approved and applied')
             bump()
           }}>
           <Form.Item name="note" label="Note (optional)"><Input.TextArea rows={2} maxLength={500} autoFocus /></Form.Item>

@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import QRCode from 'qrcode'
 import {
-  App as AntApp, Avatar, Badge, Button, Card, ConfigProvider, Drawer, Dropdown, Flex, Form, Grid, Input, Layout, Menu, Result,
-  Spin, Steps, Tag, Typography, theme,
+  App as AntApp, Avatar, Badge, Button, ConfigProvider, Drawer, Dropdown, Flex, Form, Grid, Input, Layout, Menu, Result,
+  Spin, Tag, Typography, theme,
 } from 'antd'
 import {
   AppstoreOutlined, AuditOutlined, BarChartOutlined, CheckSquareOutlined, CreditCardOutlined, DashboardOutlined, DollarOutlined,
-  LogoutOutlined, MenuOutlined, SettingOutlined, SyncOutlined, TeamOutlined, UserOutlined,
+  KeyOutlined, LogoutOutlined, MenuOutlined, SettingOutlined, SyncOutlined, TeamOutlined, UserOutlined,
 } from '@ant-design/icons'
-import { aapi, adminToken, apost, onAdminAuth, setAdminToken, type Me, type Page } from './api'
-import { AdminCtx, PageLoader, errText } from './ui'
+import { aapi, adminToken, apost, onAdminAuth, session, setAdminToken, type Me, type Page } from './api'
+import { AdminCtx, FormModal, PageLoader, errText } from './ui'
+import IdleGuard from './idle'
+import SignedOut from './pages/SignIn'
 import Overview from './pages/Overview'
 import Users, { UserDetail } from './pages/Users'
 import { Payments, Subscriptions } from './pages/Billing'
@@ -67,7 +68,7 @@ export default function App() {
           Table: { headerBg: dark ? '#1b2030' : '#f4f2ec' },
         },
       }}>
-      <AntApp>{tok ? <Console /> : <AdminSignIn />}</AntApp>
+      <AntApp>{tok ? <Console /> : <SignedOut />}</AntApp>
     </ConfigProvider>
   )
 }
@@ -109,16 +110,17 @@ function Console() {
   const [error, setError] = useState('')
   const [drawer, setDrawer] = useState(false)
   const [pending, setPending] = useState(0)
+  const [password, setPassword] = useState(false)
   const loc = useLocation()
   const screens = Grid.useBreakpoint()
   const { token } = theme.useToken()
   useEffect(() => {
-    aapi<Me>('/me').then(setMe).catch((e) => setError(errText(e)))
+    aapi<Me>('/me').then((m) => { session.idleS = m.idle_timeout_s; setMe(m) }).catch((e) => setError(errText(e)))
   }, [])
   useEffect(() => {
     if (!me?.permissions.includes('approvals:read')) return
     const f = encodeURIComponent(JSON.stringify([{ field: 'status', op: 'eq', value: 'pending' }]))
-    const load = () => aapi<Page<unknown>>(`/approvals?limit=1&filters=${f}`).then((r) => setPending(r.total ?? 0)).catch(() => {})
+    const load = () => aapi<Page<unknown>>(`/approvals?limit=1&filters=${f}`, { background: true }).then((r) => setPending(r.total ?? 0)).catch(() => {})
     load()
     const t = setInterval(load, 30000)
     return () => clearInterval(t)
@@ -143,6 +145,7 @@ function Console() {
       items: [
         { key: 'who', label: <div><b>{me.email}</b><div style={{ fontSize: 12, opacity: .7 }}>{me.roles.join(' · ')}</div></div>, disabled: true },
         { type: 'divider' },
+        { key: 'password', icon: <KeyOutlined />, label: 'Change password', onClick: () => setPassword(true) },
         { key: 'out', icon: <LogoutOutlined />, label: 'Sign out', danger: true, onClick: ctx.signOut },
       ],
     }}>
@@ -154,6 +157,8 @@ function Console() {
   )
   return (
     <AdminCtx.Provider value={ctx}>
+      <IdleGuard onSignOut={ctx.signOut} />
+      {password && <ChangePassword email={me.email} onClose={() => setPassword(false)} />}
       <Layout style={{ minHeight: '100vh' }} className="admin-console">
         {wide && (
           <Layout.Sider width={236} style={{ position: 'sticky', top: 0, height: '100vh', overflow: 'auto' }}>
@@ -198,96 +203,23 @@ function Console() {
   )
 }
 
-type Step = { k: 'email' } | { k: 'otp'; cid: string; dev?: string } | { k: 'totp'; mfa: string; secret?: string; qr?: string }
-
-function AdminSignIn() {
-  const [step, setStep] = useState<Step>({ k: 'email' })
-  const [email, setEmail] = useState('')
-  const [code, setCode] = useState('')
-  const [busy, setBusy] = useState(false)
+function ChangePassword({ email, onClose }: { email: string; onClose: () => void }) {
   const { message } = AntApp.useApp()
-
-  const run = async (fn: () => Promise<void>) => {
-    setBusy(true)
-    try {
-      await fn()
-    } catch (e) {
-      message.error({ content: errText(e), key: 'signin', duration: 6 })
-    } finally {
-      setBusy(false)
-    }
-  }
-  const submit = () => {
-    if (step.k === 'email')
-      run(async () => {
-        const r = await apost<{ challenge_id: string; dev_code?: string }>('/auth/otp/send', { email })
-        setStep({ k: 'otp', cid: r.challenge_id, dev: r.dev_code })
-        setCode('')
-      })
-    else if (step.k === 'otp')
-      run(async () => {
-        const r = await apost<{ mfa_token: string; enrolled: boolean; secret?: string; otpauth_uri?: string }>('/auth/otp/verify', { challenge_id: step.cid, code })
-        const qr = r.otpauth_uri ? await QRCode.toDataURL(r.otpauth_uri, { margin: 1, width: 200 }) : undefined
-        setStep({ k: 'totp', mfa: r.mfa_token, secret: r.secret, qr })
-        setCode('')
-      })
-    else
-      run(async () => {
-        const r = await apost<{ access_token: string }>('/auth/totp/verify', { mfa_token: step.mfa, code })
-        setAdminToken(r.access_token)
-      })
-  }
-  const current = step.k === 'email' ? 0 : step.k === 'otp' ? 1 : 2
-
   return (
-    <Flex justify="center" align="center" style={{ minHeight: '100vh', padding: 16 }} className="admin-auth">
-      <Card style={{ width: 420, maxWidth: '100%' }}
-        title={<Flex align="center" gap={8}><span className="knot" aria-hidden /><span style={{ fontFamily: 'var(--font-display)' }}>Tthoron Admin</span><span style={{ flex: 1 }} /><Tag>Staff only</Tag></Flex>}>
-        <Steps size="small" current={current} items={[{ title: 'Email' }, { title: 'Code' }, { title: 'Authenticator' }]} style={{ marginBottom: 20 }} />
-        <Form layout="vertical" onFinish={submit} requiredMark={false}>
-          {step.k === 'email' && (
-            <>
-              <Typography.Paragraph type="secondary">Sign in with your admin email. You'll confirm with an emailed code, then your authenticator app.</Typography.Paragraph>
-              <Form.Item label="Admin email" required>
-                <Input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus size="large" />
-              </Form.Item>
-            </>
-          )}
-          {step.k === 'otp' && (
-            <>
-              <Typography.Paragraph type="secondary">If {email} is an admin account, a 6-digit code is on its way.</Typography.Paragraph>
-              <Form.Item label="Email code"
-                extra={step.dev && <>Development: your code is <b style={{ fontFamily: 'var(--font-mono)' }}>{step.dev}</b></>}>
-                <Input.OTP length={6} value={code} onChange={setCode} autoFocus size="large" formatter={(s) => s.replace(/\D/g, '')} />
-              </Form.Item>
-            </>
-          )}
-          {step.k === 'totp' && (
-            <>
-              {step.qr ? (
-                <>
-                  <Typography.Paragraph><b>Set up your authenticator.</b> Scan this with Google Authenticator, 1Password or similar. It's required for every admin sign-in.</Typography.Paragraph>
-                  <Flex justify="center" style={{ marginBottom: 12 }}><img src={step.qr} alt="Authenticator QR code" width={200} height={200} /></Flex>
-                  <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
-                    Can't scan? Enter this key: <Typography.Text copyable code>{step.secret}</Typography.Text>
-                  </Typography.Paragraph>
-                </>
-              ) : (
-                <Typography.Paragraph type="secondary">Open your authenticator app and enter the current code for Tthoron Admin.</Typography.Paragraph>
-              )}
-              <Form.Item label="Authenticator code">
-                <Input.OTP length={6} value={code} onChange={setCode} autoFocus size="large" formatter={(s) => s.replace(/\D/g, '')} />
-              </Form.Item>
-            </>
-          )}
-          <Button type="primary" htmlType="submit" block size="large" loading={busy} disabled={step.k === 'email' ? !email : code.length !== 6}>
-            {step.k === 'email' ? 'Send code' : step.k === 'otp' ? 'Continue' : step.qr ? 'Verify and finish setup' : 'Sign in'}
-          </Button>
-          {step.k !== 'email' && (
-            <Button type="link" block onClick={() => { setStep({ k: 'email' }); setCode('') }}>Start over</Button>
-          )}
-        </Form>
-      </Card>
-    </Flex>
+    <FormModal<{ current_password: string; password: string }> title="Change password" confirm="Change password" reason={false} width={440}
+      note="Signs you out everywhere else." onClose={onClose}
+      onSubmit={async (v) => {
+        await apost('/auth/password/change', v)
+        message.success('Password changed. Your other sessions were signed out.')
+      }}>
+      <input type="email" autoComplete="username" value={email} readOnly hidden />
+      <Form.Item name="current_password" label="Current password" rules={[{ required: true, message: 'Enter your current password.' }]}>
+        <Input.Password autoComplete="current-password" autoFocus />
+      </Form.Item>
+      <Form.Item name="password" label="New password" extra="At least 8 characters. A few unrelated words work well."
+        rules={[{ required: true, message: 'Choose a new password.' }, { min: 8, message: 'Use at least 8 characters.' }]}>
+        <Input.Password autoComplete="new-password" />
+      </Form.Item>
+    </FormModal>
   )
 }

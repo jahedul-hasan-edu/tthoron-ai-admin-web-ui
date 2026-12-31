@@ -26,7 +26,7 @@ function webConfig(raw: string | undefined): WebConfig {
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', '')
   const web = webConfig(process.env.APP_CONFIG || env.APP_CONFIG)
-  const target = web.api_proxy_target || 'http://localhost:9090'
+  const target = web.api_proxy_target || 'http://localhost:1000'
   const apiURL = process.env.VITE_ADMIN_API_URL || web.api_url || ''
   return {
     plugins: [react()],

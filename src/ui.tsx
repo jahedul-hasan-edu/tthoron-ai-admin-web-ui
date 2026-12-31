@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { App, Button, Card, Descriptions, Drawer, Flex, Form, Input, Result, Statistic, Tag, Typography, type FormInstance } from 'antd'
 import { EditOutlined, ExclamationCircleOutlined, EyeOutlined, SafetyCertificateOutlined } from '@ant-design/icons'
-import { aapi, ApiError, type Me, type Mutation } from './api'
+import { aapi, ApiError, type Invitation, type Me, type Mutation } from './api'
 
 // ── Session context ──
 export const AdminCtx = createContext<{ me: Me; can: (p: string) => boolean; signOut: () => void } | null>(null)
@@ -21,6 +21,24 @@ export function useReport() {
     else if (m.status === 'failed') message.error('Failed: ' + (m.error ?? 'unknown error'), 6)
     else message.success(done)
   }, [message])
+}
+
+/** Reports an invitation: emailed, or a link to pass on by hand. */
+export function useInviteReport() {
+  const { message, modal } = App.useApp()
+  const report = useReport()
+  return useCallback((m: Mutation, email: string) => {
+    if (m.status !== 'executed') return report(m)
+    const inv = m.result as Invitation
+    if (inv.email_sent) return void message.success(`Invitation emailed to ${email}`)
+    modal.warning({
+      title: "The invitation wasn't emailed", centered: true, width: 480,
+      content: <>
+        <Typography.Paragraph>Send this link to {email} yourself. They have 7 days to set up their sign-in with it.</Typography.Paragraph>
+        <Typography.Text copyable code>{inv.setup_url || window.location.origin + '/setup'}</Typography.Text>
+      </>,
+    })
+  }, [message, modal, report])
 }
 
 /** A counter to pass to <DataTable reload>; bump() refetches the current page. */
